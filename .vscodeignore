@@ -1,0 +1,17 @@
+.vscode/**
+.gitignore
+.env
+.env.*
+node_modules/**
+webview/node_modules/**
+webview/src/**
+webview/public/**
+webview/index.html
+webview/package.json
+webview/package-lock.json
+webview/vite.config.js
+webview/eslint.config.js
+webview/README.md
+webview/.gitignore
+**/*.map
+*.vsix

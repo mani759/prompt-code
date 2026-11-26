@@ -1,0 +1,43 @@
+{
+  "name": "promptcode-assistant",
+  "displayName": "PROMPT CODE",
+  "description": "An AI coding agent in your sidebar. Bring your own key: OpenRouter, OpenAI, Gemini, Claude, OpenCode or local Ollama.",
+  "version": "0.1.0",
+  "icon": "media/icon.png",
+  "publisher": "manikanta-dev5533",
+  "license": "MIT",
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeagent",
+          "title": "PROMPT CODE",
+          "icon": "media/icon.png"
+        }
+      ]
+    },
+    "views": {
+      "codeagent": [
+        {
+          "type": "webview",
+          "id": "codeagent.chat",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "codeagent.setApiKey",
+        "title": "PromptCode: Set API Key (current provider)"
+      }
+    ]
+  }
+}
