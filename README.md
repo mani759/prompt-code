@@ -26,10 +26,18 @@ Your key is stored in VS Code's encrypted secret storage on your machine and is 
 
 **API credits are separate from chat subscriptions.** A ChatGPT Plus or Claude.ai subscription does not include API credit. Add credits on the provider's developer site.
 
+## What the agent can do
+
+- Search and read project files, and edit, write, delete or move files with your approval.
+- Run commands that finish and start or stop development servers in background terminals.
+- Check errors and warnings reported by VS Code.
+- Follow project instructions from `AGENTS.md`, `.promptcode.md`, `CLAUDE.md`, or `.github/copilot-instructions.md` in the project root.
+
 ## Privacy
 
 - PromptCode has **no server of its own** and **no telemetry**. Nothing is sent to the extension's author.
 - - Your messages, the contents of any files or command output the agent reads, and a short summary of your editor (the name of the active file, your open file names, any text you have selected, and the project's top-level folder list) are sent **directly from your computer to the provider you choose** (OpenRouter, OpenAI, Google Gemini, Anthropic, OpenCode, or your own server). That provider's privacy policy applies, and free tiers may use your data differently from paid ones, so check before using it on private code.
+- Contents of project instruction files such as `AGENTS.md`, `.promptcode.md`, `CLAUDE.md`, and `.github/copilot-instructions.md` are sent to the chosen provider.
 - With **Ollama (local)**, nothing leaves your machine.
 - Your API keys are stored in VS Code's encrypted secret storage on your computer and are sent only to the provider they belong to.
 - The agent cannot read files like `.env`, private keys or `.git`.

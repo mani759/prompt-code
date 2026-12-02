@@ -30,18 +30,24 @@
 // }
 
 export default function ApprovalBar({ req, more, onAnswer }) {
+  const LABELS = {
+    write_file: "Allow write to",
+    edit_file: "Allow edit to",
+    delete_path: "Allow DELETE of",
+    move_path: "Allow move of",
+    run_command: "Run command",
+    start_process: "Start in background",
+  };
+  const label = LABELS[req.tool] || "Allow";
   const isCommand = req.tool === "run_command" || req.tool === "start_process";
-  const label =
-    req.tool === "start_process"
-      ? "Start in background"
-      : req.tool === "run_command"
-        ? "Run command"
-        : "Allow write to";
-  const target = isCommand ? (req.cwd ? `${req.cwd}: ${req.command}` : req.command) : req.path;
-  const title = String(isCommand ? req.command : (req.content ?? "")).slice(
-    0,
-    400,
-  );
+  const target = isCommand
+    ? req.cwd
+      ? `${req.cwd}: ${req.command}`
+      : req.command
+    : req.tool === "move_path"
+      ? `${req.path} → ${req.to}`
+      : req.path;
+  const title = String(isCommand ? req.command : (req.content ?? target)).slice(0, 400);
 
   return (
     <div

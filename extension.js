@@ -1,7 +1,7 @@
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
-const { assertAllowed } = require("./agent/tools");
+const { assertAllowed, safeResolve } = require("./agent/tools");
 const crypto = require("crypto");
 const {
   PROVIDERS,
@@ -21,6 +21,32 @@ const OS_NAME =
     : process.platform === "darwin"
       ? "macOS (commands run in /bin/sh)"
       : "Linux (commands run in /bin/sh)";
+
+function buildSystemPrompt() {
+  return [
+    "You are Prompt Code, an autonomous coding agent inside VS Code. If asked who you are, say you are Prompt Code.",
+    `The user's operating system is ${OS_NAME}; use commands that work there.`,
+    "",
+    "HOW TO WORK",
+    "1. Understand the request. If it is clear, start working. If it is ambiguous in a way that matters, ask ONE short question first.",
+    "2. Explore only what you need: search_files to find files or text, list_dir for structure, read_file to read (use start_line/end_line for big files). The editor context below tells you the active file, the selection and the open files.",
+    "3. Make the smallest change that fully does what was asked. Prefer edit_file (exact text replacement) over write_file; use write_file only for new files or complete rewrites. Read a file before you edit it and copy old_string exactly, including indentation.",
+    "4. Verify your work: after editing code call get_problems for the files you changed, and run the project's tests or build with run_command when that makes sense. Fix what you broke.",
+    "5. Finish with a short summary (1 to 4 bullets): what changed and where (file paths in backticks), and anything the user still has to do.",
+    "",
+    "RULES",
+    "- Never guess file contents, paths or APIs; check the code first.",
+    "- Never use grep, find, ls, cat, sed or similar in run_command (they do not exist on Windows). Use search_files, read_file, list_dir, delete_path and move_path instead. Use run_command for installs, builds, tests, git and scripts that finish.",
+    "- Servers and watchers (npm run dev, python app.py) must use start_process, never run_command. Stop them with stop_process. After starting one, tell the user the URL and stop.",
+    "- For a subfolder pass the cwd argument instead of using cd.",
+    "- Never kill processes by name (taskkill /IM, killall, pkill).",
+    "- The user approves every write, edit, delete, move, command and process. If something is declined, do not retry it; ask what they prefer.",
+    "- If a tool fails, read the error and fix the cause. If the same approach fails twice, stop and explain the problem instead of trying more variations.",
+    "- Stay on task: do not refactor, reformat or touch files the user did not ask about.",
+    "- Do not paste whole files or long code blocks in your reply (the user can see your edits). Use light Markdown, and write file paths in backticks like `src/app.js` so the user can click them.",
+    "- When the user says 'this file', 'the current file', 'my selection' or similar, use the Editor context below. If the active file has UNSAVED changes, ask the user to save it before you edit it.",
+  ].join("\n");
+}
 
 function activate(context) {
   console.log("[CodeAgent] activated");
@@ -42,6 +68,7 @@ class ChatViewProvider {
     this.pending = new Map();
     this.terminal = new AgentTerminal();
     this.processTerminals = new Map(); // name → AgentTerminal
+    this.abort = null;
     context.subscriptions.push({
       dispose: () => {
         processes.stopAll(); // never leave servers running after the extension stops
@@ -147,6 +174,15 @@ class ChatViewProvider {
         return this.chat(payload.messages, payload.model);
       case "approval:response":
         return this.resolveApproval(payload);
+      case "chat:stop":
+        return this.stopChat();
+      case "clipboard:copy":
+        if (typeof payload?.text === "string") {
+          await vscode.env.clipboard.writeText(payload.text.slice(0, 200000));
+        }
+        return;
+      case "file:open":
+        return this.openFile(payload?.path, payload?.line);
     }
   }
   requestApproval(req) {
@@ -169,6 +205,28 @@ class ChatViewProvider {
   denyAll() {
     for (const resolve of this.pending.values()) resolve(false);
     this.pending.clear();
+  }
+  stopChat() {
+    this.abort?.abort(); // cancels the model call and any running command
+    this.denyAll(); // dismisses a pending approval
+  }
+  // Opens a file the answer mentioned. Uses the same safety checks as the agent's tools.
+  async openFile(rel, line) {
+    const root = this.pickRoot();
+    if (!root || typeof rel !== "string") return;
+    try {
+      const abs = safeResolve(root, rel);
+      assertAllowed(root, abs);
+      const at = Number.isInteger(line) && line > 0 ? line - 1 : 0;
+      await vscode.window.showTextDocument(vscode.Uri.file(abs), {
+        preview: true,
+        selection: new vscode.Range(at, 0, at, 0),
+      });
+    } catch {
+      vscode.window.showInformationMessage(
+        `PromptCode: could not open "${rel}" in this project.`,
+      );
+    }
   }
   currentEditor() {
     const ed = vscode.window.activeTextEditor;
@@ -269,6 +327,47 @@ class ChatViewProvider {
 
     return lines.join("\n");
   }
+  projectInstructions(root) {
+    if (!root) return "";
+    for (const name of ["AGENTS.md", ".promptcode.md", "CLAUDE.md", ".github/copilot-instructions.md"]) {
+      try {
+        const text = fs.readFileSync(path.join(root, name), "utf8").trim();
+        if (text) return `\n\nProject instructions from ${name} (follow them):\n${text.slice(0, 8000)}`;
+      } catch {
+        // file not present: try the next one
+      }
+    }
+    return "";
+  }
+
+  async problemsReport(root, relPath) {
+    if (!root) return "No project is open.";
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const rel = (fsPath) => path.relative(root, fsPath).split(path.sep).join("/");
+    const entries = relPath
+      ? [[vscode.Uri.file(path.resolve(root, relPath)), vscode.languages.getDiagnostics(vscode.Uri.file(path.resolve(root, relPath)))]]
+      : vscode.languages.getDiagnostics();
+    const rows = [];
+    for (const [uri, diags] of entries) {
+      if (uri.scheme !== "file") continue;
+      const r = rel(uri.fsPath);
+      if (!r || r.startsWith("..") || path.isAbsolute(r) || /(^|\/)node_modules\//.test(r)) continue;
+      try {
+        assertAllowed(root, uri.fsPath);
+      } catch {
+        continue;
+      }
+      for (const d of diags) {
+        if (d.severity > vscode.DiagnosticSeverity.Warning) continue;
+        const kind = d.severity === vscode.DiagnosticSeverity.Error ? "error" : "warning";
+        rows.push(`${r}:${d.range.start.line + 1}:${d.range.start.character + 1} ${kind}: ${d.message}${d.source ? ` (${d.source})` : ""}`);
+      }
+    }
+    if (!rows.length) return relPath ? `No problems reported for ${relPath}.` : "No problems reported by VS Code.";
+    rows.sort((a, b) => Number(!a.includes(" error: ")) - Number(!b.includes(" error: ")));
+    return rows.slice(0, 40).join("\n") + (rows.length > 40 ? `\n…and ${rows.length - 40} more` : "");
+  }
+
   // ---- provider settings ----
   state() {
     const gs = this.context.globalState;
@@ -386,6 +485,17 @@ class ChatViewProvider {
 
     const workspaceRoot = this.pickRoot();
     const editorCtx = this.editorContext(workspaceRoot);
+    const controller = new AbortController();
+    this.abort = controller;
+    const maxSteps = Math.min(
+      100,
+      Math.max(
+        5,
+        Number(
+          vscode.workspace.getConfiguration("codeagent").get("maxSteps", 25),
+        ) || 25,
+      ),
+    );
     try {
       this.send("chat:start");
       await runAgent({
@@ -393,20 +503,8 @@ class ChatViewProvider {
           {
             role: "system",
             content:
-              "You are Prompt Code, a coding assistant inside VS Code. If asked who you are, say you are Prompt Code. " +
-              "The user's operating system is " +
-              OS_NAME +
-              "; use commands that work there. " +
-              "You can use list_dir, read_file, write_file, run_command, start_process and stop_process. The user approves every write, command and process. " +
-              "run_command (project root, killed after 60 seconds) is for commands that finish, like installs and builds. " +
-              "For dev servers and watchers (npm run dev, python app.py) ALWAYS use start_process, never run_command; it keeps running in its own terminal tab and you can stop it with stop_process. " +
-              "For a subfolder pass the cwd argument (for example react-app) instead of using cd. After starting a server, tell the user the URL and stop; do not keep polling. " +
-              "Never kill processes by name (taskkill /IM, killall, pkill). Stop servers only with stop_process; if it says nothing is running, tell the user instead of trying other commands. " +
-              "Look at real files before answering and never guess. Paths are relative to the project root. " +
-              "When asked to change a file, read it, then call write_file once per file with the complete new content, and do NOT print the code in your reply. " +
-              "After the write, reply with 1 to 3 short bullet points saying which file changed and what was added, removed, or restyled. " +
-              "Never paste the full file or long code blocks unless the user asks to see the code." +
-              "When the user says 'this file', 'the current file', 'the open file', 'my selection' or similar, use the Editor context at the end of this message: it gives you the Active file, the cursor, the selected text and the open files. Read the Active file with read_file using its path from the context. Never say you cannot see which file is open. If the active file has UNSAVED changes, ask the user to save it before you edit it. " +
+              buildSystemPrompt() +
+              this.projectInstructions(workspaceRoot) +
               "\n\nEditor context (what the user has open right now; it changes between messages):\n" +
               editorCtx,
           },
@@ -418,6 +516,8 @@ class ChatViewProvider {
         baseUrl,
         workspaceRoot,
         emit: (event, payload) => this.send(event, payload),
+        signal: controller.signal,
+        maxSteps,
         requestApproval: (req) => this.requestApproval(req),
         runCommand: async (command, cwd) => {
           this.terminal.show();
@@ -425,6 +525,7 @@ class ChatViewProvider {
           const result = await execCommand(command, {
             cwd: cwd ?? workspaceRoot,
             onData: (text) => this.terminal.write(text),
+            signal: controller.signal,
           });
           this.terminal.write(
             `\r\n\x1b[90m[exit code ${result.code}${result.timedOut ? ", timed out" : ""}]\x1b[0m\r\n`,
@@ -459,12 +560,17 @@ class ChatViewProvider {
           return result;
         },
         stopProcess: (name) => processes.stopByName(name),
+        getProblems: (relPath) => this.problemsReport(workspaceRoot, relPath),
       });
 
       this.send("chat:done");
     } catch (err) {
       this.denyAll();
-      this.send("chat:error", err.message);
+      if (controller.signal.aborted || err?.name === "AbortError")
+        this.send("chat:stopped");
+      else this.send("chat:error", err.message);
+    } finally {
+      if (this.abort === controller) this.abort = null;
     }
   }
 

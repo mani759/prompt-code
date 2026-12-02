@@ -2,7 +2,7 @@
   "name": "promptcode-assistant",
   "displayName": "PROMPT CODE",
   "description": "An AI coding agent in your sidebar. Bring your own key: OpenRouter, OpenAI, Gemini, Claude, OpenCode or local Ollama.",
-  "version": "0.1.0",
+  "version": "1.2.0",
   "icon": "media/icon.png",
   "publisher": "manikanta-dev5533",
   "license": "MIT",
@@ -38,6 +38,18 @@
         "command": "codeagent.setApiKey",
         "title": "PromptCode: Set API Key (current provider)"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "PromptCode",
+      "properties": {
+        "codeagent.maxSteps": {
+          "type": "number",
+          "default": 25,
+          "minimum": 5,
+          "maximum": 100,
+          "description": "Maximum number of model calls the agent may make in one turn before it pauses and asks you to say 'continue'."
+        }
+      }
+    }
   }
 }
